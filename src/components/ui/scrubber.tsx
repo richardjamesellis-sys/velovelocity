@@ -1,13 +1,7 @@
 import * as React from "react"
 import { animate, motion, useMotionValue, useTransform } from "motion/react"
 
-import { cn } from "@/lib/utils"
-
-// Apple's momentum projection (from "Designing Fluid Interfaces"):
-// how far a flick at this velocity would travel before coming to rest.
-function project(velocityPx: number, decelerationRate = 0.99) {
-  return ((velocityPx / 1000) * decelerationRate) / (1 - decelerationRate)
-}
+import { cn, project } from "@/lib/utils"
 
 const clamp01 = (n: number) => Math.min(Math.max(n, 0), 1)
 
