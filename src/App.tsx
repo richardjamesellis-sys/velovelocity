@@ -536,8 +536,13 @@ export default function App() {
                 />
               </div>
             </div>
-            <p className="text-footnote px-4 pb-1 pt-2 text-label-2">
+            <p className="text-footnote px-4 pb-2 pt-2 text-label-2">
               Auto matches your device
+            </p>
+            {/* 0.8em keeps this 20% smaller than the footnote above. Opening settings re-renders, so the year stays current. */}
+            {/* The uneven padding is deliberate: it puts the keyline midway between the baseline above and the capitals below. */}
+            <p className="text-footnote border-t border-separator pb-1 pt-1.5 text-center text-label-2">
+              <span className="text-[0.8em]">Richard Ellis | {new Date().getFullYear()}</span>
             </p>
           </GlassDialog>
           </div>
