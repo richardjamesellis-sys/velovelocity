@@ -17,6 +17,7 @@ import {
 import L from "leaflet"
 
 import { GlassDialog, SegmentedControl } from "@/components/ui/components"
+import { Logo } from "@/components/ui/logo"
 import { Scrubber } from "@/components/ui/scrubber"
 import { WindArrow } from "@/components/ui/wind-arrow"
 import { WindProfile } from "@/components/ui/wind-profile"
@@ -479,7 +480,10 @@ export default function App() {
       <main className="panel glass squircle text-label">
 
         <header className={activePoint ? "panel-header has-route" : "panel-header"}>
-          <h1 className="text-footnote font-semibold [grid-area:brand] roomy:text-subhead">VeloVelocity</h1>
+          <h1 className="flex items-center gap-1.5 text-footnote font-semibold [grid-area:brand] roomy:gap-2 roomy:text-subhead">
+            <Logo className="h-3.5 w-auto shrink-0 roomy:h-4" />
+            VeloVelocity
+          </h1>
           <div className="[grid-area:settings]">
           <GlassDialog
             open={settingsOpen}
