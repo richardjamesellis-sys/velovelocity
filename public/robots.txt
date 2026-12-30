@@ -1,0 +1,7 @@
+# This only asks crawlers to stay away. It does not make a file private.
+# /assets/ must stay crawlable, or search engines can't render the app.
+User-agent: *
+Disallow: /cdn-cgi/
+Disallow: /icons.svg
+
+Sitemap: https://velovelocity.co.uk/sitemap.xml
