@@ -278,6 +278,22 @@
     }
   }
 
+  /* One full turn on hover, swinging back on leave. The wrapper takes the hover
+     so the target stays still, and its padding makes the small logo easier to hit. */
+  .logo-spin {
+    flex-shrink: 0;
+    margin: -8px;
+    padding: 8px;
+  }
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .logo-spin svg {
+      transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .logo-spin:hover svg {
+      transform: rotate(360deg);
+    }
+  }
+
   .btn {
     display: inline-flex;
     height: 32px;

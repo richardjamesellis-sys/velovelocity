@@ -481,7 +481,9 @@ export default function App() {
 
         <header className={activePoint ? "panel-header has-route" : "panel-header"}>
           <h1 className="flex items-center gap-1.5 text-footnote font-semibold [grid-area:brand] roomy:gap-2 roomy:text-subhead">
-            <Logo className="h-3.5 w-auto shrink-0 roomy:h-4" />
+            <span className="logo-spin">
+              <Logo className="h-3.5 w-auto roomy:h-4" />
+            </span>
             VeloVelocity
           </h1>
           <div className="[grid-area:settings]">
