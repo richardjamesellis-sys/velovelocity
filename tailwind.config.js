@@ -7,6 +7,14 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        // Panel floats beside the map: wide screens, and phones held sideways
+        side: { raw: "(min-width: 768px), (max-height: 500px) and (orientation: landscape)" },
+        // Phones held sideways, where height is scarcest
+        short: { raw: "(max-height: 500px) and (orientation: landscape)" },
+        // Enough room for the full-size panel. Everything else gets the compact one.
+        roomy: { raw: "(min-width: 768px) and (min-height: 680px)" },
+      },
       colors: {
         label: "var(--label)",
         "label-2": "var(--label-2)",

@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react"
 import { useTheme } from "next-themes"
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from "react-leaflet"
+import { MapContainer, TileLayer, Marker, Polyline, ZoomControl, useMap } from "react-leaflet"
 import { AnimatePresence, MotionConfig, motion } from "motion/react"
 import {
   Sun,
@@ -9,19 +9,17 @@ import {
   CloudLightning,
   CloudFog,
   CloudDrizzle,
-  RotateCcw,
-  FileUp,
-  Navigation,
-  TriangleAlert,
-  Compass,
-  Settings,
   CloudSnow,
-  Wind
+  Settings,
+  TriangleAlert,
+  type LucideIcon
 } from "lucide-react"
 import L from "leaflet"
 
 import { GlassDialog, SegmentedControl } from "@/components/ui/components"
 import { Scrubber } from "@/components/ui/scrubber"
+import { WindArrow } from "@/components/ui/wind-arrow"
+import { WindProfile } from "@/components/ui/wind-profile"
 
 // Free Map Tile Providers (No API key required, no watermarks)
 const MAP_TILES = {
@@ -47,34 +45,46 @@ interface RoutePoint {
 }
 
 interface WeatherData {
-  windMph: number | string;
-  windKph: number | string;
+  windMph: number;
+  windKph: number;
   windDir: number;
-  temp: number | string;
+  temp: number;
   weatherText: string;
-  WeatherIcon: React.ComponentType<any>;
+  WeatherIcon: LucideIcon;
+}
+
+// Weather for one set of stops. data is null when the request failed.
+interface WeatherResult {
+  stops: number[];
+  data: WeatherData[] | null;
 }
 
 function getWeatherDetails(code: number) {
-  if (code === 0) return { text: "Clear Sky", Icon: Sun }
-  if (code === 1 || code === 2 || code === 3) return { text: "Partly Cloudy", Icon: Cloud }
+  if (code === 0) return { text: "Clear sky", Icon: Sun }
+  if (code === 1 || code === 2 || code === 3) return { text: "Partly cloudy", Icon: Cloud }
   if (code === 45 || code === 48) return { text: "Fog", Icon: CloudFog }
   if (code >= 51 && code <= 57) return { text: "Drizzle", Icon: CloudDrizzle }
   if (code >= 61 && code <= 67) return { text: "Rain", Icon: CloudRain }
   if (code >= 71 && code <= 77) return { text: "Snow", Icon: CloudSnow }
-  if (code >= 80 && code <= 82) return { text: "Rain Showers", Icon: CloudRain }
-  if (code >= 85 && code <= 86) return { text: "Snow Showers", Icon: CloudSnow }
+  if (code >= 80 && code <= 82) return { text: "Rain showers", Icon: CloudRain }
+  if (code >= 85 && code <= 86) return { text: "Snow showers", Icon: CloudSnow }
   if (code >= 95 && code <= 99) return { text: "Thunderstorm", Icon: CloudLightning }
   return { text: "Cloudy", Icon: Cloud }
 }
 
-// Apple Maps–style location dot (DivIcon avoids Vite asset resolution issues)
-const customMarkerIcon = L.divIcon({
-  className: "custom-div-marker",
-  html: `<div class="vv-marker"></div>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
-});
+// Location dot. The arrow sits upwind and points at the rider, so it shows where the wind hits from.
+function createMarkerIcon(windFrom: number | null) {
+  const arrow = windFrom === null ? "" : `
+    <div class="vv-marker-wind" style="transform: rotate(${windFrom}deg)">
+      <svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 22 5 3 12 7 19 3Z"/></svg>
+    </div>`;
+  return L.divIcon({
+    className: "custom-div-marker",
+    html: `${arrow}<div class="vv-marker"></div>`,
+    iconSize: [80, 80],
+    iconAnchor: [40, 40],
+  });
+}
 
 // Helper: Haversine distance in km
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -127,79 +137,57 @@ function parseGPX(text: string): RoutePoint[] {
   return points;
 }
 
-// Map Controller for resetting view and tracking active points
-function MapController({ 
-  points, 
-  activePoint 
-}: { 
-  points: RoutePoint[]; 
-  activePoint: RoutePoint; 
+// Space to keep clear around the route: the panel covers the map's left when it
+// floats beside it, and overlaps its bottom edge by 24px when stacked.
+function mapInsets(map: L.Map) {
+  const box = map.getContainer().getBoundingClientRect();
+  const panel = document.querySelector("main")?.getBoundingClientRect();
+  const beside = panel !== undefined && panel.top < box.top + box.height / 2 && panel.right < box.right;
+  return {
+    paddingTopLeft: [beside ? panel.right - box.left + 40 : 40, 32] as L.PointTuple,
+    paddingBottomRight: [48, beside ? 32 : 48] as L.PointTuple,
+  };
+}
+
+// Frames the whole route when it loads or the map changes size, then moves only
+// if the marker would leave view
+function MapController({
+  points,
+  activePoint
+}: {
+  points: RoutePoint[];
+  activePoint: RoutePoint | null;
 }) {
   const map = useMap();
 
-  // Fit bounds when the route points update
   useEffect(() => {
-    if (points.length > 0) {
-      const bounds = L.latLngBounds(points.map(p => [p.lat, p.lon]));
-      map.fitBounds(bounds, { padding: [40, 40], animate: true, duration: 1.5 });
-    }
+    const container = map.getContainer();
+    let movedByHand = false;
+    const markMoved = () => { movedByHand = true; };
+
+    const fit = () => {
+      map.invalidateSize({ animate: false });
+      if (points.length === 0 || movedByHand) return;
+      map.fitBounds(L.latLngBounds(points.map(p => [p.lat, p.lon])), { ...mapInsets(map), animate: false });
+    };
+
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    container.addEventListener("pointerdown", markMoved);
+    container.addEventListener("wheel", markMoved, { passive: true });
+    return () => {
+      observer.disconnect();
+      container.removeEventListener("pointerdown", markMoved);
+      container.removeEventListener("wheel", markMoved);
+    };
   }, [points, map]);
 
-  // Center/Pan when scrubbing the active point (always centered by default)
   useEffect(() => {
-    if (activePoint) {
-      map.invalidateSize();
-      map.setView([activePoint.lat, activePoint.lon], map.getZoom(), { animate: false });
-    }
+    if (activePoint) map.panInside([activePoint.lat, activePoint.lon], mapInsets(map));
   }, [activePoint, map]);
 
   return null;
-}
-
-function generateMockWeatherForPoint(index: number, activePoint: RoutePoint) {
-  if (!activePoint) return {
-    windMph: 15.9,
-    windKph: 25.6,
-    windDir: 188,
-    temp: 11.6,
-    weatherText: "Drizzle",
-    WeatherIcon: CloudDrizzle
-  };
-
-  if (index === 0) {
-    return {
-      windMph: 15.9,
-      windKph: 25.6,
-      windDir: 188,
-      temp: 11.6,
-      weatherText: "Drizzle",
-      WeatherIcon: CloudDrizzle
-    };
-  }
-
-  const seed = (index * 17) % 100;
-  const windMph = 15.9 + Math.sin(index / 6) * 4.5 + (seed % 4) * 0.3;
-  const windKph = windMph * 1.609344;
-  const windDir = Math.round((188 + Math.sin(index / 10) * 35 + seed * 0.5 + 360) % 360);
-  const temp = 11.6 + Math.sin(index / 8) * 1.8 + (seed % 3) * 0.1;
-  
-  const conds = [
-    { text: "Drizzle", Icon: CloudDrizzle },
-    { text: "Light Rain", Icon: CloudRain },
-    { text: "Partly Cloudy", Icon: Cloud },
-    { text: "Mist", Icon: CloudFog },
-    { text: "Clear Sky", Icon: Sun }
-  ];
-  const cond = conds[Math.floor(Math.abs(Math.sin(index / 4)) * conds.length) % conds.length];
-
-  return {
-    windMph: parseFloat(windMph.toFixed(1)),
-    windKph: parseFloat(windKph.toFixed(1)),
-    windDir,
-    temp: parseFloat(temp.toFixed(1)),
-    weatherText: cond.text,
-    WeatherIcon: cond.Icon
-  };
 }
 
 export default function App() {
@@ -208,14 +196,13 @@ export default function App() {
   
   // State variables (Starts empty with no default route loaded)
   const [routePoints, setRoutePoints] = useState<RoutePoint[]>([]);
-  const [locationName, setLocationName] = useState("No Route Loaded");
+  const [locationName, setLocationName] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [isCustomRoute, setIsCustomRoute] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [windUnit, setWindUnit] = useState<'mph' | 'kph'>('mph');
-  const [weatherLoading, setWeatherLoading] = useState(false);
-  const [milestoneWeatherData, setMilestoneWeatherData] = useState<WeatherData[]>([]);
+  const [weatherResult, setWeatherResult] = useState<WeatherResult | null>(null);
+  const [weatherAttempt, setWeatherAttempt] = useState(0);
   const [mapStyle, setMapStyle] = useState<'osm' | 'cyclosm'>('osm');
 
   // Compute distance tracking along the route points
@@ -269,61 +256,50 @@ export default function App() {
     return idx !== -1 ? idx : 0;
   }, [activeIndex, milestoneIndices]);
 
-  // Fetch real weather for milestones from Open-Meteo API
+  // Fetch current weather for every stop from Open-Meteo
   useEffect(() => {
-    if (routePointsWithDetails.length === 0 || milestoneIndices.length === 0) {
-      setMilestoneWeatherData([]);
-      return;
-    }
+    if (milestoneIndices.length === 0) return;
+    let cancelled = false;
 
     const fetchRouteWeather = async () => {
-      setWeatherLoading(true);
-      setErrorMessage(null);
-      
       try {
-        const milestones = milestoneIndices.map(idx => routePointsWithDetails[idx]);
-        const lats = milestones.map(m => m.lat).join(",");
-        const lons = milestones.map(m => m.lon).join(",");
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current_weather=true`;
-        
-        const res = await fetch(url);
-        if (!res.ok) throw new Error("Failed to fetch real-time weather data.");
-        
-        const data = await res.json();
-        const results = Array.isArray(data) ? data : [data];
-        
-        const formattedWeather: WeatherData[] = results.map((item) => {
+        const stops = milestoneIndices.map(idx => routePointsWithDetails[idx]);
+        const lats = stops.map(m => m.lat).join(",");
+        const lons = stops.map(m => m.lon).join(",");
+        const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current_weather=true`);
+        if (!res.ok) throw new Error(`Open-Meteo returned ${res.status}`);
+
+        const json = await res.json();
+        const results = Array.isArray(json) ? json : [json];
+        if (results.length !== stops.length) throw new Error("Open-Meteo returned an incomplete forecast");
+
+        const data: WeatherData[] = results.map((item) => {
           const cw = item.current_weather;
-          const kph = cw.windspeed;
-          const mph = parseFloat((kph * 0.6213711).toFixed(1));
           const details = getWeatherDetails(cw.weathercode);
-          
           return {
-            windMph: mph,
-            windKph: parseFloat(kph.toFixed(1)),
+            windMph: cw.windspeed * 0.6213711,
+            windKph: cw.windspeed,
             windDir: cw.winddirection,
-            temp: parseFloat(cw.temperature.toFixed(1)),
+            temp: cw.temperature,
             weatherText: details.text,
             WeatherIcon: details.Icon
           };
         });
-        
-        setMilestoneWeatherData(formattedWeather);
-      } catch (err: any) {
+        if (!cancelled) setWeatherResult({ stops: milestoneIndices, data });
+      } catch (err) {
         console.error(err);
-        setErrorMessage(err.message || "Failed to retrieve real-time weather. Showing estimate weather.");
-        
-        const fallback = milestoneIndices.map((idx) => {
-          return generateMockWeatherForPoint(idx, routePointsWithDetails[idx]);
-        });
-        setMilestoneWeatherData(fallback);
-      } finally {
-        setWeatherLoading(false);
+        if (!cancelled) setWeatherResult({ stops: milestoneIndices, data: null });
       }
     };
 
     fetchRouteWeather();
-  }, [routePointsWithDetails, milestoneIndices]);
+    return () => { cancelled = true; };
+  }, [routePointsWithDetails, milestoneIndices, weatherAttempt]);
+
+  const handleRetryWeather = () => {
+    setWeatherResult(null);
+    setWeatherAttempt(n => n + 1);
+  };
 
   // Geocode location names based on track coordinates
   const reverseGeocode = async (lat: number, lon: number) => {
@@ -358,7 +334,7 @@ export default function App() {
     if (file && file.name.endsWith(".gpx")) {
       processGPXFile(file);
     } else {
-      setErrorMessage("Please upload a valid .GPX file");
+      setErrorMessage("That isn't a GPX file. Choose one ending in .gpx.");
     }
   };
 
@@ -368,6 +344,7 @@ export default function App() {
     if (file) {
       processGPXFile(file);
     }
+    e.target.value = ""; // so the same file can be chosen again
   };
 
   const processGPXFile = (file: File) => {
@@ -377,11 +354,10 @@ export default function App() {
       try {
         const points = parseGPX(text);
         if (points.length === 0) {
-          throw new Error("No coordinate track points found in GPX.");
+          throw new Error("This GPX file has no route points in it.");
         }
         setRoutePoints(points);
         setActiveIndex(0);
-        setIsCustomRoute(true);
         
         // Use XML parsed name if available, otherwise geocode
         const parser = new DOMParser();
@@ -392,8 +368,8 @@ export default function App() {
         } else {
           reverseGeocode(points[0].lat, points[0].lon);
         }
-      } catch (err: any) {
-        setErrorMessage(err.message || "Failed to parse the GPX file.");
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : "This GPX file couldn't be read.");
       }
     };
     reader.readAsText(file);
@@ -405,68 +381,116 @@ export default function App() {
   // Clear route state back to empty
   const handleClearRoute = () => {
     setRoutePoints([]);
-    setLocationName("No Route Loaded");
+    setLocationName("");
     setActiveIndex(0);
-    setIsCustomRoute(false);
     setErrorMessage(null);
   };
 
-  // Derived active weather details for the current timeline position
-  const weather = useMemo(() => {
-    return milestoneWeatherData[milestoneActiveIndex] || {
-      windMph: "--",
-      windKph: "--",
-      windDir: 0,
-      temp: "--",
-      weatherText: weatherLoading ? "Loading forecast…" : "No route loaded",
-      WeatherIcon: Compass
-    };
-  }, [milestoneWeatherData, milestoneActiveIndex, weatherLoading]);
+  // A result only counts for the route it was fetched for
+  const currentResult = weatherResult?.stops === milestoneIndices ? weatherResult : null;
+  const stopWeather = currentResult?.data ?? null;
+  const weather = stopWeather?.[milestoneActiveIndex] ?? null;
+  const weatherFailed = currentResult !== null && currentResult.data === null;
 
-  const totalMi = routePointsWithDetails[routePointsWithDetails.length - 1]?.distanceMi || 0;
+  const markerIcon = useMemo(() => createMarkerIcon(weather?.windDir ?? null), [weather?.windDir]);
+
+  const speedOf = (w: WeatherData) => (windUnit === 'mph' ? w.windMph : w.windKph);
   const unitLabel = windUnit === 'mph' ? 'mph' : 'km/h';
-  const stopLabel = activeIndex === 0
-    ? 'Start'
-    : milestoneActiveIndex === milestoneIndices.length - 1 ? 'Finish' : `Mile ${activePoint?.distanceMi ?? 0}`;
+  const totalMi = (routePointsWithDetails[routePointsWithDetails.length - 1]?.distanceMi || 0).toFixed(1);
+  const activeMi = (activePoint?.distanceMi || 0).toFixed(1);
+
+  const stopName = (stop: number) => {
+    if (stop === 0) return 'Start';
+    if (stop === milestoneIndices.length - 1) return 'Finish';
+    return `Mile ${Math.round(routePointsWithDetails[milestoneIndices[stop]]?.distanceMi || 0)}`;
+  };
+  const stopLabel = stopName(milestoneActiveIndex);
+
+  const windiest = stopWeather
+    ? stopWeather.reduce((best, w, i) => (w.windMph > stopWeather[best].windMph ? i : best), 0)
+    : null;
+
+  const fileInput = (
+    <input type="file" accept=".gpx" onChange={handleFileChange} className="sr-only" />
+  );
+
+  const fileError = (className: string) => (
+    <AnimatePresence initial={false}>
+      {errorMessage && (
+        <motion.div
+          role="alert"
+          initial={{ opacity: 0, y: -4 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.2, ease: "easeOut" }}
+          className={`section flex items-start gap-2 px-4 py-3 text-footnote text-label ${className}`}
+        >
+          <TriangleAlert className="mt-px h-4 w-4 shrink-0 text-red" strokeWidth={1.5} />
+          <span>{errorMessage}</span>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   return (
     <MotionConfig reducedMotion="user">
-    <div
-      onDragOver={handleDragOver}
-      className="min-h-screen flex items-center justify-center relative px-4 py-6 sm:py-10"
-    >
+    <div onDragOver={handleDragOver} className="relative flex h-dvh flex-col overflow-hidden">
 
-      {/* Background: soft glow with slow wind streaks */}
-      <div className="background-animation" aria-hidden="true">
-        <div className="wind-particle p1"></div>
-        <div className="wind-particle p2"></div>
-        <div className="wind-particle p3"></div>
-        <div className="wind-particle p4"></div>
-        <div className="wind-particle p5"></div>
+      {/* Map */}
+      <div className="relative z-0 min-h-0 w-full flex-1 side:absolute side:inset-0">
+        <MapContainer
+          center={[52.3364, -2.0598]}
+          zoom={12}
+          className="h-full w-full"
+          zoomControl={false}
+          attributionControl={true}
+        >
+          <ZoomControl position="topright" />
+          <TileLayer
+            key={mapStyle}
+            url={MAP_TILES[mapStyle].url}
+            attribution={MAP_TILES[mapStyle].attribution}
+          />
+
+          {activePoint && (
+            <>
+              <Polyline
+                positions={routePoints.map(p => [p.lat, p.lon])}
+                pathOptions={{ className: "vv-route-casing", weight: 7, opacity: 0.9, lineCap: "round", lineJoin: "round" }}
+              />
+              <Polyline
+                positions={routePoints.map(p => [p.lat, p.lon])}
+                pathOptions={{ className: "vv-route", weight: 4, opacity: 1, lineCap: "round", lineJoin: "round" }}
+              />
+              <Marker
+                position={[activePoint.lat, activePoint.lon]}
+                icon={markerIcon}
+                interactive={false}
+                keyboard={false}
+              />
+            </>
+          )}
+          <MapController points={routePoints} activePoint={activePoint} />
+        </MapContainer>
       </div>
 
-      {/* Main glass card */}
-      <main className="glass w-full max-w-md rounded-[36px] p-3 text-label">
+      {/* Panel: a sheet under the map on phones, floating over it elsewhere. The screen never
+          scrolls; the panel itself can as a last resort, e.g. with very large text. */}
+      <main className="panel glass squircle text-label">
 
-        {/* Header */}
-        <header className="flex items-start justify-between gap-3 px-3 pt-3 pb-4">
-          <div className="min-w-0">
-            <h1 className="text-title1">VeloVelocity</h1>
-            <p className={`text-body mt-0.5 truncate ${activePoint ? 'text-label' : 'text-label-2'}`}>
-              {locationName}
-            </p>
-          </div>
-
+        <header className={activePoint ? "panel-header has-route" : "panel-header"}>
+          <h1 className="text-footnote font-semibold [grid-area:brand] roomy:text-subhead">VeloVelocity</h1>
+          <div className="[grid-area:settings]">
           <GlassDialog
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             title="Settings"
             trigger={
               <button
-                className="press mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fill-3 text-label-2"
+                className="press flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-fill-3 text-label-2"
                 aria-label="Settings"
               >
-                <Settings className="h-[18px] w-[18px]" strokeWidth={2.2} />
+                <Settings className="h-4 w-4" strokeWidth={1.5} />
               </button>
             }
           >
@@ -506,185 +530,133 @@ export default function App() {
                 />
               </div>
             </div>
-            <p className="text-footnote px-4 pt-2 pb-1 text-label-2">
-              Auto matches your device's appearance.
+            <p className="text-footnote px-4 pb-1 pt-2 text-label-2">
+              Auto matches your device
             </p>
           </GlassDialog>
+          </div>
+
+          {activePoint && (
+            <>
+              <h2 className="truncate text-headline [grid-area:title] roomy:mt-2 roomy:text-[1.5rem]" title={locationName}>
+                {locationName || "Your route"}
+              </h2>
+              <div className="flex gap-2 [grid-area:actions] roomy:mt-3">
+                <label className="btn btn-quiet press">
+                  Change<span className="hidden roomy:inline">&nbsp;route</span>
+                  {fileInput}
+                </label>
+                <button onClick={handleClearRoute} className="btn btn-quiet press">Clear</button>
+              </div>
+            </>
+          )}
         </header>
 
-        <div className="flex flex-col gap-3">
-
-          {/* Route import */}
-          <div className="flex gap-2">
-            <label className="press flex h-11 flex-grow cursor-pointer items-center justify-center gap-2 rounded-full bg-tint-fill text-subhead font-semibold text-tint has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-tint">
-              <FileUp className="h-[18px] w-[18px]" strokeWidth={2.2} />
-              <span>{isCustomRoute ? "Choose another route" : "Choose GPX route"}</span>
-              <input
-                type="file"
-                accept=".gpx"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
+        {/* Invitation to choose a route */}
+        {!activePoint && (
+          <div className="px-3 pb-3 pt-3 roomy:pt-4">
+            <h2 className="text-title1">See the wind along your ride</h2>
+            <p className="text-subhead mt-2 text-label-2">
+              Open a GPX route to get the current wind at the start, every 5 miles and the finish.
+            </p>
+            <label className="btn btn-primary press mt-5 w-full">
+              Choose GPX file
+              {fileInput}
             </label>
-
-            {isCustomRoute && (
-              <button
-                onClick={handleClearRoute}
-                className="press h-11 rounded-full bg-fill-3 px-5 text-subhead font-semibold text-red"
-              >
-                Clear
-              </button>
-            )}
           </div>
+        )}
 
-          {/* Map */}
-          <div className="relative z-0 h-80 w-full overflow-hidden rounded-[24px]">
-            <MapContainer
-              center={[52.3364, -2.0598]}
-              zoom={12}
-              className="h-full w-full"
-              zoomControl={true}
-              attributionControl={true}
-            >
-              <TileLayer
-                key={mapStyle}
-                url={MAP_TILES[mapStyle].url}
-                attribution={MAP_TILES[mapStyle].attribution}
-              />
+        <div className="short:hidden">{fileError("mb-3")}</div>
 
-              {routePoints.length > 0 && (
-                <>
-                  {/* Route line with a casing, like Apple Maps */}
-                  <Polyline
-                    positions={routePoints.map(p => [p.lat, p.lon])}
-                    pathOptions={{ className: "vv-route-casing", weight: 7, opacity: 0.9, lineCap: "round", lineJoin: "round" }}
-                  />
-                  <Polyline
-                    positions={routePoints.map(p => [p.lat, p.lon])}
-                    pathOptions={{ className: "vv-route", weight: 4, opacity: 1, lineCap: "round", lineJoin: "round" }}
-                  />
+        {activePoint && (
+          <div className="flex flex-col gap-2 roomy:gap-3">
 
-                  {activePoint && (
-                    <Marker
-                      position={[activePoint.lat, activePoint.lon]}
-                      icon={customMarkerIcon}
-                    />
-                  )}
-
-                  {activePoint && (
-                    <MapController
-                      points={routePoints}
-                      activePoint={activePoint}
-                    />
-                  )}
-                </>
-              )}
-            </MapContainer>
-          </div>
-
-          {/* Error */}
-          <AnimatePresence initial={false}>
-            {errorMessage && (
-              <motion.div
-                role="alert"
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: "auto" }}
-                exit={{ opacity: 0, height: 0 }}
-                transition={{ type: "spring", bounce: 0, duration: 0.35 }}
-                className="overflow-hidden"
-              >
-                <div className="flex items-start gap-2.5 rounded-[18px] bg-red-fill px-4 py-3 text-footnote font-medium text-red">
-                  <TriangleAlert className="mt-px h-4 w-4 shrink-0" strokeWidth={2.2} />
-                  <span>{errorMessage}</span>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Route position */}
-          <section className="section px-4 pt-3 pb-1">
-            {activePoint ? (
-              <>
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-headline tabular-nums">{stopLabel}</p>
-                    <p className="text-footnote text-label-2 tabular-nums">
-                      <span className="whitespace-nowrap">{activePoint.distanceMi || 0} of {totalMi} mi</span>
-                      {" · "}
-                      <span className="whitespace-nowrap">{Math.round(activePoint.ele || 0)} m elevation</span>
-                    </p>
+            {/* Wind at the selected stop */}
+            <section className="section p-3 roomy:p-4" aria-label="Wind at this stop">
+              {weather ? (
+                <div className="reading">
+                  <p className="text-footnote text-label-2 [grid-area:label]">Wind now</p>
+                  <p className="flex items-baseline gap-2 [grid-area:speed]">
+                    <span className="text-hero text-[4rem] short:text-[3rem] roomy:text-[5.5rem]">{speedOf(weather).toFixed(1)}</span>
+                    <span className="text-body text-label-2">{unitLabel}</span>
+                  </p>
+                  <div className="flex flex-col items-end gap-1 self-end pb-1 [grid-area:direction] short:flex-row short:items-center short:gap-2 roomy:pb-2">
+                    <WindArrow from={weather.windDir} size={24} />
+                    <span className="text-subhead whitespace-nowrap font-medium">
+                      From {getCardinalDirection(weather.windDir)}
+                    </span>
                   </div>
-                  <button
-                    onClick={handleBackToStart}
-                    disabled={activeIndex === 0}
-                    className="press flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-fill-3 px-3 text-footnote font-semibold text-tint"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={2.5} />
+                  <div className="reading-weather">
+                    <span className="flex items-center gap-2">
+                      <weather.WeatherIcon className="h-4 w-4 text-label-2" strokeWidth={1.5} />
+                      {weather.weatherText}
+                    </span>
+                    <span className="tabular-nums">{weather.temp.toFixed(1)}°C</span>
+                  </div>
+                </div>
+              ) : weatherFailed ? (
+                <div role="alert">
+                  <p className="text-headline">No wind data</p>
+                  <p className="text-subhead mt-1 text-label-2">
+                    The weather service didn't respond
+                  </p>
+                  <button onClick={handleRetryWeather} className="btn btn-quiet press mt-2 roomy:mt-4">Try again</button>
+                </div>
+              ) : (
+                <p className="text-subhead text-label-2" role="status">Getting the wind for this route…</p>
+              )}
+            </section>
+
+            {/* The whole route: wind chart above the scrubber, on the same stops */}
+            <section className="section px-4 pt-3 roomy:pb-1 roomy:pt-4" aria-label="Along the route">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 tabular-nums short:flex short:items-baseline short:gap-2">
+                  <p className="text-headline">{stopLabel}</p>
+                  <p className="text-footnote text-label-2 roomy:mt-1">
+                    <span className="whitespace-nowrap">{activeMi} of {totalMi} mi</span>{" "}
+                    <span className="whitespace-nowrap short:hidden">· {Math.round(activePoint.ele || 0)} m elevation</span>
+                  </p>
+                </div>
+                {activeIndex !== 0 && (
+                  <button onClick={handleBackToStart} className="btn btn-quiet press shrink-0">
                     Back to start
                   </button>
-                </div>
-
-                <Scrubber
-                  className="mt-1"
-                  label="Position along route"
-                  count={milestoneIndices.length}
-                  value={milestoneActiveIndex}
-                  valueText={`${stopLabel}, ${activePoint.distanceMi || 0} of ${totalMi} miles`}
-                  onChange={(idx) => setActiveIndex(milestoneIndices[idx])}
-                />
-              </>
-            ) : (
-              <p className="text-footnote py-3 pb-4 text-center text-label-2">
-                Choose a GPX route to scrub along it in 5-mile steps.
-              </p>
-            )}
-          </section>
-
-          {/* Wind */}
-          <section className="section px-5 pt-4 pb-4">
-            <div className="flex items-center gap-1.5 text-footnote font-medium text-label-2">
-              <Wind className="h-3.5 w-3.5" strokeWidth={2.4} />
-              <span>Wind</span>
-              {weatherLoading && <span className="ml-auto">Updating…</span>}
-            </div>
-
-            <div className="flex items-end justify-between gap-4 pt-2">
-              <div className="flex items-baseline gap-1.5">
-                <span className="text-hero">
-                  {windUnit === 'mph' ? weather.windMph : weather.windKph}
-                </span>
-                <span className="text-body font-medium text-label-2">{unitLabel}</span>
+                )}
               </div>
 
-              {activePoint && (
-                <div className="flex flex-col items-center gap-1 pb-2">
-                  <WindArrow degrees={weather.windDir} />
-                  <span className="text-footnote font-semibold tabular-nums text-label-2">
-                    {weather.windDir}° {getCardinalDirection(weather.windDir)}
-                  </span>
+              {stopWeather && windiest !== null && (
+                <div className="mt-3 short:mt-2 roomy:mt-5">
+                  <WindProfile
+                    active={milestoneActiveIndex}
+                    stops={stopWeather.map(w => ({ speed: speedOf(w), from: w.windDir }))}
+                    label={`Wind along the route, strongest at ${stopName(windiest)}: ${speedOf(stopWeather[windiest]).toFixed(1)} ${unitLabel}`}
+                  />
                 </div>
               )}
-            </div>
 
-            <div className="my-3 h-px bg-separator" />
+              <Scrubber
+                className="short:h-9 roomy:mt-1"
+                label="Position along route"
+                count={milestoneIndices.length}
+                value={milestoneActiveIndex}
+                valueText={`${stopLabel}, ${activeMi} of ${totalMi} miles`}
+                onChange={(idx) => setActiveIndex(milestoneIndices[idx])}
+              />
 
-            <div className="flex items-center justify-between gap-3 text-subhead">
-              {activePoint ? (
-                <>
-                  <span className="flex items-center gap-2">
-                    <weather.WeatherIcon className="h-5 w-5 text-tint" strokeWidth={2} />
-                    <span>{weather.weatherText}</span>
-                  </span>
-                  <span className="font-semibold tabular-nums">{weather.temp}°C</span>
-                </>
-              ) : (
-                <span className="text-label-2">Wind and weather appear here for each 5-mile point.</span>
+              {stopWeather && windiest !== null && (
+                <p className="text-footnote pb-3 tabular-nums text-label-2 short:hidden">
+                  Strongest {speedOf(stopWeather[windiest]).toFixed(1)} {unitLabel} at {stopName(windiest).toLowerCase()}
+                </p>
               )}
-            </div>
-          </section>
-
-        </div>
+            </section>
+          </div>
+        )}
       </main>
+
+      {/* On a sideways phone the panel has no room for errors, so they sit over the map */}
+      <div className="absolute bottom-8 left-[calc(max(8px,env(safe-area-inset-left))+352px)] right-3 z-20 hidden short:block">
+        {fileError("glass-thick")}
+      </div>
 
       {/* Drag & drop overlay */}
       <AnimatePresence>
@@ -696,22 +668,15 @@ export default function App() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-6 backdrop-blur-md"
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-6"
           >
-            <motion.div
-              initial={{ scale: 0.94 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.94 }}
-              transition={{ type: "spring", bounce: 0, duration: 0.35 }}
-              className="glass-thick pointer-events-none flex max-w-sm flex-col items-center gap-3 rounded-[32px] border-2 border-dashed border-tint px-10 py-12 text-center"
-            >
-              <FileUp className="h-12 w-12 text-tint" strokeWidth={1.6} />
-              <h3 className="text-title1">Drop to import</h3>
-              <p className="text-subhead text-label-2">
-                Release your .gpx file to load the route and its wind forecast.
+            <div className="glass-thick squircle pointer-events-none max-w-sm p-8 text-center">
+              <h3 className="text-title1">Drop to open</h3>
+              <p className="text-subhead mt-2 text-label-2">
+                The route and its wind load straight away
               </p>
-            </motion.div>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -719,26 +684,4 @@ export default function App() {
     </div>
     </MotionConfig>
   )
-}
-
-// Wind direction arrow that turns the short way round with a spring
-function WindArrow({ degrees }: { degrees: number }) {
-  const [prev, setPrev] = useState(degrees);
-  const [angle, setAngle] = useState(degrees);
-  if (degrees !== prev) {
-    setPrev(degrees);
-    setAngle(angle + ((((degrees - angle) % 360) + 540) % 360) - 180);
-  }
-
-  return (
-    <motion.span
-      className="flex h-8 w-8 items-center justify-center rounded-full bg-tint-fill text-tint"
-      animate={{ rotate: angle - 45 }}
-      initial={false}
-      transition={{ type: "spring", bounce: 0, duration: 0.6 }}
-      aria-hidden="true"
-    >
-      <Navigation className="h-4 w-4" strokeWidth={2.4} fill="currentColor" />
-    </motion.span>
-  );
 }
