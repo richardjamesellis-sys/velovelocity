@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useRef, useState, useMemo, useSyncExternalStore } from "react"
 import { useTheme } from "next-themes"
 import { MapContainer, TileLayer, Marker, Polyline, ZoomControl, useMap } from "react-leaflet"
 import { AnimatePresence, MotionConfig, motion } from "motion/react"
@@ -18,6 +18,7 @@ import L from "leaflet"
 
 import { GlassDialog, SegmentedControl } from "@/components/ui/components"
 import { Logo } from "@/components/ui/logo"
+import { Panel } from "@/components/ui/panel"
 import { Scrubber } from "@/components/ui/scrubber"
 import { WindArrow } from "@/components/ui/wind-arrow"
 import { WindProfile } from "@/components/ui/wind-profile"
@@ -139,50 +140,90 @@ function parseGPX(text: string): RoutePoint[] {
 }
 
 // Space to keep clear around the route: the panel covers the map's left when it
-// floats beside it, and overlaps its bottom edge by 24px when stacked.
+// floats beside it, and its bottom edge when stacked or lowered.
 function mapInsets(map: L.Map) {
   const box = map.getContainer().getBoundingClientRect();
   const panel = document.querySelector("main")?.getBoundingClientRect();
   const beside = panel !== undefined && panel.top < box.top + box.height / 2 && panel.right < box.right;
+  const covered = panel ? Math.max(box.bottom - panel.top, 0) : 0;
   return {
     paddingTopLeft: [beside ? panel.right - box.left + 40 : 40, 32] as L.PointTuple,
-    paddingBottomRight: [48, beside ? 32 : 48] as L.PointTuple,
+    paddingBottomRight: [48, beside ? 32 : covered + 24] as L.PointTuple,
   };
 }
+
+// Phones, either way up. Tablets start at about 600px wide, and have room for the panel.
+// Matches the .panel-handle rule in index.css.
+const phoneQuery = window.matchMedia("(max-width: 599px), (max-height: 500px) and (orientation: landscape)");
+const onPhoneChange = (notify: () => void) => {
+  phoneQuery.addEventListener("change", notify);
+  return () => phoneQuery.removeEventListener("change", notify);
+};
+const isPhone = () => phoneQuery.matches;
 
 // Frames the whole route when it loads or the map changes size, then moves only
 // if the marker would leave view
 function MapController({
   points,
-  activePoint
+  activePoint,
+  panelLowered
 }: {
   points: RoutePoint[];
   activePoint: RoutePoint | null;
+  panelLowered: boolean;
 }) {
   const map = useMap();
+  const reframe = useRef<() => void>(undefined);
 
   useEffect(() => {
     const container = map.getContainer();
     let movedByHand = false;
     const markMoved = () => { movedByHand = true; };
 
-    const fit = () => {
-      map.invalidateSize({ animate: false });
+    const fit = (animate: boolean) => {
       if (points.length === 0 || movedByHand) return;
-      map.fitBounds(L.latLngBounds(points.map(p => [p.lat, p.lon])), { ...mapInsets(map), animate: false });
+      map.fitBounds(L.latLngBounds(points.map(p => [p.lat, p.lon])), { ...mapInsets(map), animate });
     };
 
-    fit();
-    const observer = new ResizeObserver(fit);
+    let width = container.clientWidth;
+    let refit = 0;
+    map.invalidateSize({ animate: false });
+    fit(false);
+
+    // Waits for the panel to stop moving, then glides to the new framing
+    reframe.current = () => {
+      window.clearTimeout(refit);
+      const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      refit = window.setTimeout(() => fit(!calm), 500);
+    };
+
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth !== width) {
+        width = container.clientWidth;
+        map.invalidateSize({ animate: false });
+        fit(false);
+        reframe.current?.(); // in case the panel was moving too
+        return;
+      }
+      // Only the height changed, as when the panel is lowered: hold the map still meanwhile
+      map.invalidateSize({ pan: false });
+      reframe.current?.();
+    });
     observer.observe(container);
     container.addEventListener("pointerdown", markMoved);
     container.addEventListener("wheel", markMoved, { passive: true });
     return () => {
       observer.disconnect();
+      window.clearTimeout(refit);
       container.removeEventListener("pointerdown", markMoved);
       container.removeEventListener("wheel", markMoved);
     };
   }, [points, map]);
+
+  // Beside the map, the panel moves without resizing it
+  useEffect(() => {
+    reframe.current?.();
+  }, [panelLowered]);
 
   useEffect(() => {
     if (activePoint) map.panInside([activePoint.lat, activePoint.lon], mapInsets(map));
@@ -200,6 +241,9 @@ export default function App() {
   const [locationName, setLocationName] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [panelLowered, setPanelLowered] = useState(false);
+  const [mapUncovered, setMapUncovered] = useState(0);
+  const onPhone = useSyncExternalStore(onPhoneChange, isPhone);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [windUnit, setWindUnit] = useState<'mph' | 'kph'>('mph');
   const [weatherResult, setWeatherResult] = useState<WeatherResult | null>(null);
@@ -330,6 +374,7 @@ export default function App() {
     e.preventDefault();
     setIsDragging(false);
     setErrorMessage(null);
+    setPanelLowered(false); // so the new route, or what went wrong, can be seen
     
     const file = e.dataTransfer.files[0];
     if (file && file.name.endsWith(".gpx")) {
@@ -343,6 +388,7 @@ export default function App() {
     setErrorMessage(null);
     const file = e.target.files?.[0];
     if (file) {
+      setPanelLowered(false);
       processGPXFile(file);
     }
     e.target.value = ""; // so the same file can be chosen again
@@ -382,6 +428,7 @@ export default function App() {
   // Clear route state back to empty
   const handleClearRoute = () => {
     setRoutePoints([]);
+    setPanelLowered(false);
     setLocationName("");
     setActiveIndex(0);
     setErrorMessage(null);
@@ -439,6 +486,7 @@ export default function App() {
 
       {/* Map */}
       <div className="relative z-0 min-h-0 w-full flex-1 side:absolute side:inset-0">
+        <div className="absolute inset-0" style={{ bottom: -mapUncovered }}>
         <MapContainer
           center={[52.3364, -2.0598]}
           zoom={12}
@@ -471,14 +519,19 @@ export default function App() {
               />
             </>
           )}
-          <MapController points={routePoints} activePoint={activePoint} />
+          <MapController points={routePoints} activePoint={activePoint} panelLowered={panelLowered} />
         </MapContainer>
+        </div>
       </div>
 
       {/* Panel: a sheet under the map on phones, floating over it elsewhere. The screen never
           scrolls; the panel itself can as a last resort, e.g. with very large text. */}
-      <main className="panel glass squircle text-label">
-
+      <Panel
+        canLower={onPhone}
+        lowered={panelLowered}
+        onLoweredChange={setPanelLowered}
+        onUncover={setMapUncovered}
+        header={
         <header className={activePoint ? "panel-header has-route" : "panel-header"}>
           <h1 className="flex items-center gap-1.5 text-footnote font-semibold [grid-area:brand] roomy:gap-2 roomy:text-subhead">
             <span className="logo-spin">
@@ -562,6 +615,8 @@ export default function App() {
             </>
           )}
         </header>
+        }
+      >
 
         {/* Invitation to choose a route */}
         {!activePoint && (
@@ -662,7 +717,7 @@ export default function App() {
             </section>
           </div>
         )}
-      </main>
+      </Panel>
 
       {/* On a sideways phone the panel has no room for errors, so they sit over the map */}
       <div className="absolute bottom-8 left-[calc(max(8px,env(safe-area-inset-left))+352px)] right-3 z-20 hidden short:block">

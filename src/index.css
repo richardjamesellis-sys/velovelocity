@@ -196,6 +196,50 @@
     overscroll-behavior: contain;
   }
 
+  /* Phones: a handle, and the header around it, lower the panel and pull it back up.
+     The query matches phoneQuery in App.tsx. */
+  .panel-handle {
+    display: none;
+  }
+  @media (max-width: 599px), (max-height: 500px) and (orientation: landscape) {
+    .panel {
+      padding-top: 20px;
+    }
+    .panel.is-lowered {
+      overflow: hidden;
+    }
+    .panel-grip {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .panel-handle {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      display: block;
+      width: 96px;
+      height: 24px;
+      margin-left: -48px;
+      border-radius: 12px;
+      cursor: grab;
+    }
+    .panel-handle::after {
+      content: "";
+      position: absolute;
+      top: 7px;
+      left: 50%;
+      width: 70px;
+      height: 5px;
+      margin-left: -35px;
+      border-radius: 3px;
+      background: var(--label-3);
+    }
+    .panel-handle:focus-visible {
+      outline-offset: -3px;
+    }
+  }
+
   /* Compact: one row. Roomy: name and actions get their own rows. */
   .panel-header {
     display: grid;
@@ -243,6 +287,17 @@
     }
   }
   @media (max-height: 500px) and (orientation: landscape) {
+    /* No height to spare, so the handle fits in the usual padding */
+    .panel {
+      padding-top: 12px;
+    }
+    .panel-handle {
+      height: 16px;
+    }
+    .panel-handle::after {
+      top: 4px;
+      height: 4px;
+    }
     .panel-header.has-route {
       padding-bottom: 8px;
     }
