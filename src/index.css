@@ -11,10 +11,9 @@
     color-scheme: light;
 
     --page: #f2f2f7;
-    --page-glow: #ffffff;
 
     --label: #000000;
-    --label-2: rgba(60, 60, 67, 0.6);
+    --label-2: rgba(60, 60, 67, 0.78);
     --label-3: rgba(60, 60, 67, 0.3);
     --separator: rgba(60, 60, 67, 0.18);
 
@@ -31,7 +30,7 @@
     --segment: #ffffff;
 
     /* Materials */
-    --material: rgba(236, 236, 242, 0.72);
+    --material: rgba(236, 236, 242, 0.84);
     --material-thick: rgba(250, 250, 252, 0.82);
     --material-edge: rgba(255, 255, 255, 0.75);
     --material-opaque: #f2f2f7;
@@ -66,10 +65,9 @@
     color-scheme: dark;
 
     --page: #2a2a2e;
-    --page-glow: #3d4149;
 
     --label: #ffffff;
-    --label-2: rgba(235, 235, 245, 0.6);
+    --label-2: rgba(235, 235, 245, 0.72);
     --label-3: rgba(235, 235, 245, 0.3);
     --separator: rgba(120, 120, 126, 0.5);
 
@@ -81,10 +79,10 @@
     --red: #ff453a;
     --red-fill: rgba(255, 69, 58, 0.18);
 
-    --section: #3a3a3d;
+    --section: #464649;
     --segment: #848489;
 
-    --material: rgba(62, 62, 67, 0.64);
+    --material: rgba(54, 54, 58, 0.86);
     --material-thick: rgba(70, 70, 75, 0.84);
     --material-edge: rgba(255, 255, 255, 0.1);
     --material-opaque: #38383b;
@@ -121,6 +119,11 @@
 
   html {
     -webkit-text-size-adjust: 100%;
+  }
+
+  html,
+  body {
+    overscroll-behavior: none;
   }
 
   body {
@@ -166,7 +169,143 @@
   /* Solid grouped section that lives on a material */
   .section {
     background: var(--section);
-    border-radius: 22px;
+  }
+
+  /* Panel corners. Browsers without corner-shape fall back to round. */
+  .squircle {
+    border-radius: 24px;
+    corner-shape: squircle;
+  }
+  /* Panels have 12px padding, so sections inside them nest at 24 - 12 */
+  .section {
+    border-radius: 12px;
+    corner-shape: squircle;
+  }
+
+  .panel {
+    position: relative;
+    z-index: 10;
+    flex-shrink: 0;
+    max-height: 100%;
+    margin-top: -24px;
+    padding: 12px;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* Compact: one row. Roomy: name and actions get their own rows. */
+  .panel-header {
+    display: grid;
+    grid-template: "brand settings" auto / 1fr auto;
+    align-items: center;
+    column-gap: 8px;
+    padding-left: 12px;
+  }
+  .panel-header.has-route {
+    grid-template:
+      "brand actions settings" auto
+      "title actions settings" auto / minmax(0, 1fr) auto auto;
+    padding-bottom: 12px;
+  }
+
+  .reading {
+    display: grid;
+    grid-template:
+      "label label" auto
+      "speed direction" auto / 1fr auto;
+    row-gap: 4px;
+  }
+  /* Compact: shares the label's row, on the right */
+  .reading-weather {
+    grid-area: label;
+    justify-self: end;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.8125rem;
+  }
+
+  @media (min-width: 768px), (max-height: 500px) and (orientation: landscape) {
+    .panel {
+      position: absolute;
+      top: 8px;
+      left: max(8px, env(safe-area-inset-left));
+      width: 340px;
+      max-height: calc(100% - 16px);
+      margin-top: 0;
+      padding-bottom: 12px;
+      border-radius: 24px;
+    }
+  }
+  @media (max-height: 500px) and (orientation: landscape) {
+    .panel-header.has-route {
+      padding-bottom: 8px;
+    }
+  }
+  @media (min-width: 768px) and (min-height: 680px) {
+    .panel {
+      top: 16px;
+      left: 16px;
+      width: 376px;
+      max-height: calc(100% - 32px);
+    }
+    .panel-header.has-route {
+      grid-template:
+        "brand settings" auto
+        "title title" auto
+        "actions actions" auto / minmax(0, 1fr) auto;
+      padding-bottom: 16px;
+    }
+    .reading {
+      grid-template:
+        "label label" auto
+        "speed direction" auto
+        "weather weather" auto / 1fr auto;
+      row-gap: 8px;
+    }
+    .reading-weather {
+      grid-area: weather;
+      justify-self: stretch;
+      margin-top: 4px;
+      padding-top: 12px;
+      border-top: 1px solid var(--separator);
+      font-size: 0.9375rem;
+    }
+  }
+
+  .btn {
+    display: inline-flex;
+    height: 32px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .btn:has(:focus-visible) {
+    outline: 3px solid color-mix(in srgb, var(--tint) 55%, transparent);
+    outline-offset: 2px;
+  }
+  .btn-quiet {
+    background: var(--fill-3);
+    color: var(--label);
+  }
+  .btn-quiet:hover {
+    background: var(--fill);
+  }
+  .btn-primary {
+    height: 44px;
+    font-size: 0.9375rem;
+    background: var(--label);
+    color: var(--page);
   }
 
   /* Pressed state shows on pointer-down, then eases back on release */
@@ -183,26 +322,23 @@
 
   /* Type styles, roughly following Apple's text styles */
   .text-title1 {
-    font-size: 1.75rem;
-    line-height: 1.15;
-    font-weight: 700;
+    font-size: 1.5rem;
+    line-height: 1.2;
+    font-weight: 600;
     letter-spacing: -0.02em;
   }
   .text-headline {
     font-size: 1.0625rem;
     line-height: 1.3;
     font-weight: 600;
-    letter-spacing: -0.01em;
   }
   .text-body {
     font-size: 1.0625rem;
     line-height: 1.3;
-    letter-spacing: -0.01em;
   }
   .text-subhead {
     font-size: 0.9375rem;
     line-height: 1.35;
-    letter-spacing: -0.005em;
   }
   .text-footnote {
     font-size: 0.8125rem;
@@ -215,40 +351,6 @@
     letter-spacing: -0.04em;
     font-variant-numeric: tabular-nums;
   }
-}
-
-/* Background: soft glow with a few slow, faint wind streaks */
-.background-animation {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-  background: radial-gradient(120% 80% at 50% 0%, var(--page-glow) 0%, var(--page) 70%);
-}
-
-.wind-particle {
-  position: absolute;
-  height: 1.5px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, rgba(60, 60, 67, 0.16), transparent);
-}
-
-.dark .wind-particle {
-  background: linear-gradient(90deg, transparent, rgba(235, 235, 245, 0.1), transparent);
-}
-
-.p1 { top: 18%; width: 240px; animation: windBlow 22s linear infinite; }
-.p2 { top: 41%; width: 180px; animation: windBlow 18s linear infinite 6s; }
-.p3 { top: 63%; width: 320px; animation: windBlow 26s linear infinite 3s; }
-.p4 { top: 82%; width: 140px; animation: windBlow 16s linear infinite 11s; }
-.p5 { top: 9%; width: 260px; animation: windBlow 24s linear infinite 9s; }
-
-@keyframes windBlow {
-  0% { transform: translateX(-30vw); opacity: 0; }
-  15% { opacity: 1; }
-  85% { opacity: 1; }
-  100% { transform: translateX(110vw); opacity: 0; }
 }
 
 /* ---------- Leaflet ---------- */
@@ -306,7 +408,22 @@
 }
 
 .leaflet-control-attribution a {
-  color: var(--tint) !important;
+  color: var(--label) !important;
+}
+
+/* Keep the map credit clear of the panel that overlaps it on phones */
+@media (max-width: 767px) and (min-height: 501px), (max-width: 767px) and (orientation: portrait) {
+  .leaflet-bottom {
+    bottom: 24px;
+  }
+}
+
+/* Clear the notch and status bar */
+.leaflet-top {
+  top: env(safe-area-inset-top);
+}
+.leaflet-right {
+  right: env(safe-area-inset-right);
 }
 
 /* Route line */
@@ -320,22 +437,38 @@
   stroke: var(--tint);
 }
 
-/* Apple Maps–style location dot */
+/* Location dot, with the wind arrow upwind of it */
 .vv-marker {
-  width: 20px;
-  height: 20px;
+  position: absolute;
+  inset: 30px;
   border-radius: 999px;
   background: var(--tint);
   border: 3px solid #ffffff;
-  box-shadow: 0 0 0 7px color-mix(in srgb, var(--tint) 22%, transparent), 0 2px 6px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.vv-marker-wind {
+  position: absolute;
+  inset: 0;
+}
+.vv-marker-wind svg {
+  position: absolute;
+  top: 0;
+  left: 28px;
+  overflow: visible;
+  fill: #1c1c1e;
+  stroke: #ffffff;
+  stroke-width: 5px;
+  stroke-linejoin: round;
+  paint-order: stroke;
+}
+.dark .vv-marker-wind svg {
+  fill: #ffffff;
+  stroke: #1c1c1e;
 }
 
 /* ---------- Accessibility preferences ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .wind-particle {
-    display: none;
-  }
   .press,
   .press:active:not(:disabled) {
     transform: none;

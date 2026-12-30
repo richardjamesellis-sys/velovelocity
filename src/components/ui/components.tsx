@@ -173,7 +173,7 @@ function GlassDialog({ open, onOpenChange, trigger, title, children }: GlassDial
               <DialogPrimitive.Content asChild forceMount aria-describedby={undefined}>
                 <motion.div
                   ref={anchorToTrigger}
-                  className="glass-thick pointer-events-auto relative w-full max-w-sm rounded-[28px] p-4 pt-3 text-label outline-none"
+                  className="glass-thick pointer-events-auto relative w-full max-w-sm squircle p-3 text-label outline-none"
                   initial={{ opacity: 0, scale: 0.3 }}
                   animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.3 }}
@@ -185,7 +185,7 @@ function GlassDialog({ open, onOpenChange, trigger, title, children }: GlassDial
                       className="press absolute right-0 flex h-8 w-8 items-center justify-center rounded-full bg-fill-3 text-label-2"
                       aria-label="Close"
                     >
-                      <X className="h-4 w-4" strokeWidth={2.5} />
+                      <X className="h-4 w-4" strokeWidth={1.5} />
                     </DialogPrimitive.Close>
                   </div>
                   <div className="mt-2">{children}</div>
@@ -210,7 +210,7 @@ interface SegmentedControlProps<T extends string> {
 
 function SegmentedControl<T extends string>({ id, label, value, options, onChange }: SegmentedControlProps<T>) {
   return (
-    <div role="radiogroup" aria-label={label} className="flex rounded-[9px] bg-fill-3 p-[2px]">
+    <div role="radiogroup" aria-label={label} className="flex rounded-[8px] bg-fill-3 p-[2px]">
       {options.map((o) => {
         const selected = o.value === value
         return (
@@ -221,14 +221,14 @@ function SegmentedControl<T extends string>({ id, label, value, options, onChang
             aria-checked={selected}
             onClick={() => onChange(o.value)}
             className={cn(
-              "relative h-7 min-w-[64px] flex-1 rounded-[7px] px-3 text-footnote transition-colors",
-              selected ? "font-semibold text-label" : "font-medium text-label-2"
+              "relative h-7 min-w-[56px] flex-1 rounded-[6px] px-3 text-footnote transition-colors",
+              selected ? "font-medium text-label" : "text-label-2"
             )}
           >
             {selected && (
               <motion.span
                 layoutId={`segment-${id}`}
-                className="absolute inset-0 rounded-[7px] bg-segment"
+                className="absolute inset-0 rounded-[6px] bg-segment"
                 style={{ boxShadow: "var(--shadow-sm)" }}
                 transition={{ type: "spring", bounce: 0, duration: 0.3 }}
               />
